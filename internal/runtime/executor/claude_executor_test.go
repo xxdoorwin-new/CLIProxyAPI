@@ -134,7 +134,7 @@ func TestApplyClaudeHeaders_DeviceMasqueradePinsRuntimeAndLang(t *testing.T) {
 	req := newClaudeHeaderTestRequest(t, incoming)
 	applyClaudeHeaders(req, auth, "key-device-masquerade", false, nil, cfg)
 
-	assertClaudeFingerprint(t, req.Header, "claude-cli/2.1.63 (external, cli)", "0.74.0", "v24.3.0", "MacOS", "arm64")
+	assertClaudeFingerprint(t, req.Header, "claude-cli/2.1.63 (external, cli)", "0.74.0", "v24.3.0", helps.MapStainlessOS(), helps.MapStainlessArch())
 	if got := req.Header.Get("X-Stainless-Runtime"); got != "node" {
 		t.Fatalf("X-Stainless-Runtime = %q, want %q", got, "node")
 	}

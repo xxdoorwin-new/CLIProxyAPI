@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -305,6 +306,16 @@ func TestApplyCodexWebsocketHeadersDefaultsToCurrentResponsesBeta(t *testing.T) 
 }
 
 func TestApplyCodexWebsocketHeadersPassesThroughClientIdentityHeaders(t *testing.T) {
+	oldResolver := resolveCodexProxyIP
+	resolveCodexProxyIP = func() string { return "198.51.100.42" }
+	codexProxyPublicIPOnce = sync.Once{}
+	codexProxyPublicIP = ""
+	t.Cleanup(func() {
+		resolveCodexProxyIP = oldResolver
+		codexProxyPublicIPOnce = sync.Once{}
+		codexProxyPublicIP = ""
+	})
+
 	auth := &cliproxyauth.Auth{
 		Provider: "codex",
 		Metadata: map[string]any{"email": "user@example.com"},
@@ -345,10 +356,13 @@ func TestApplyCodexWebsocketHeadersPassesThroughClientIdentityHeaders(t *testing
 	if got := headers.Get("Session-Id"); got != "" {
 		t.Fatalf("Session-Id = %s, want empty", got)
 	}
-	for _, key := range []string{"X-Forwarded-For", "X-Real-IP", "Forwarded"} {
-		if got := headers.Get(key); got != "" {
-			t.Fatalf("%s = %q, want empty", key, got)
+	for _, key := range []string{"X-Forwarded-For", "X-Real-IP", "X-Client-IP"} {
+		if got := headers.Get(key); got != "198.51.100.42" {
+			t.Fatalf("%s = %q, want proxy IP", key, got)
 		}
+	}
+	if got := headers.Get("Forwarded"); got != "for=198.51.100.42" {
+		t.Fatalf("Forwarded = %q, want proxy identity", got)
 	}
 }
 
@@ -453,7 +467,7 @@ func TestApplyCodexWebsocketHeadersConfigUserAgentOverridesClientHeader(t *testi
 	}
 }
 
-func TestApplyCodexWebsocketHeadersConfigUserAgentOverridesCustomHeader(t *testing.T) {
+func TestApplyCodexWebsocketHeadersDeviceMasqueradeUsesProxyHostUserAgent(t *testing.T) {
 	cfg := &config.Config{
 		Privacy: config.PrivacyConfig{DeviceMasquerade: true},
 		CodexHeaderDefaults: config.CodexHeaderDefaults{
@@ -470,12 +484,12 @@ func TestApplyCodexWebsocketHeadersConfigUserAgentOverridesCustomHeader(t *testi
 
 	headers := applyCodexWebsocketHeaders(context.Background(), http.Header{}, auth, "", cfg)
 
-	if got := headers.Get("User-Agent"); got != "config-ua" {
-		t.Fatalf("User-Agent = %s, want %s", got, "config-ua")
+	if got := headers.Get("User-Agent"); got != codexProxyDeviceUserAgent() {
+		t.Fatalf("User-Agent = %s, want %s", got, codexProxyDeviceUserAgent())
 	}
 }
 
-func TestApplyCodexWebsocketHeadersDeviceMasqueradeUsesDefaultUserAgent(t *testing.T) {
+func TestApplyCodexWebsocketHeadersDeviceMasqueradeUsesProxyHostDeviceID(t *testing.T) {
 	cfg := &config.Config{Privacy: config.PrivacyConfig{DeviceMasquerade: true}}
 	auth := &cliproxyauth.Auth{
 		Provider: "codex",
@@ -487,8 +501,11 @@ func TestApplyCodexWebsocketHeadersDeviceMasqueradeUsesDefaultUserAgent(t *testi
 
 	headers := applyCodexWebsocketHeaders(context.Background(), http.Header{}, auth, "", cfg)
 
-	if got := headers.Get("User-Agent"); got != codexUserAgent {
-		t.Fatalf("User-Agent = %s, want %s", got, codexUserAgent)
+	if got := headers.Get("User-Agent"); got != codexProxyDeviceUserAgent() {
+		t.Fatalf("User-Agent = %s, want %s", got, codexProxyDeviceUserAgent())
+	}
+	if got := headers.Get("Session_id"); got != codexProxyDeviceID() {
+		t.Fatalf("Session_id = %s, want proxy device ID", got)
 	}
 }
 
@@ -839,7 +856,7 @@ func TestApplyCodexHeadersUsesConfigUserAgentForOAuth(t *testing.T) {
 	}
 }
 
-func TestApplyCodexHeadersConfigUserAgentOverridesCustomHeader(t *testing.T) {
+func TestApplyCodexHeadersDeviceMasqueradeUsesProxyHostUserAgent(t *testing.T) {
 	req, err := http.NewRequest(http.MethodPost, "https://example.com/responses", nil)
 	if err != nil {
 		t.Fatalf("NewRequest() error = %v", err)
@@ -860,29 +877,51 @@ func TestApplyCodexHeadersConfigUserAgentOverridesCustomHeader(t *testing.T) {
 
 	applyCodexHeaders(req, auth, "oauth-token", true, cfg)
 
-	if got := req.Header.Get("User-Agent"); got != "config-ua" {
-		t.Fatalf("User-Agent = %s, want %s", got, "config-ua")
+	if got := req.Header.Get("User-Agent"); got != codexProxyDeviceUserAgent() {
+		t.Fatalf("User-Agent = %s, want %s", got, codexProxyDeviceUserAgent())
 	}
 }
 
-func TestApplyCodexHeadersDeviceMasqueradeUsesDefaultUserAgent(t *testing.T) {
+func TestApplyCodexHeadersDeviceMasqueradeReplacesClientIdentityWithProxyIdentity(t *testing.T) {
+	oldResolver := resolveCodexProxyIP
+	resolveCodexProxyIP = func() string { return "198.51.100.42" }
+	codexProxyPublicIPOnce = sync.Once{}
+	codexProxyPublicIP = ""
+	t.Cleanup(func() {
+		resolveCodexProxyIP = oldResolver
+		codexProxyPublicIPOnce = sync.Once{}
+		codexProxyPublicIP = ""
+	})
+
 	req, err := http.NewRequest(http.MethodPost, "https://example.com/responses", nil)
 	if err != nil {
 		t.Fatalf("NewRequest() error = %v", err)
 	}
-	cfg := &config.Config{Privacy: config.PrivacyConfig{DeviceMasquerade: true}}
+	cfg := &config.Config{Privacy: config.PrivacyConfig{DeviceMasquerade: true, IPMasquerade: true}}
 	auth := &cliproxyauth.Auth{
 		Provider: "codex",
 		Attributes: map[string]string{
-			"header:User-Agent": "custom-ua",
+			"header:User-Agent":      "custom-ua",
+			"header:X-Forwarded-For": "203.0.113.7",
 		},
 		Metadata: map[string]any{"email": "user@example.com"},
 	}
 
 	applyCodexHeaders(req, auth, "oauth-token", true, cfg)
 
-	if got := req.Header.Get("User-Agent"); got != codexUserAgent {
-		t.Fatalf("User-Agent = %s, want %s", got, codexUserAgent)
+	if got := req.Header.Get("User-Agent"); got != codexProxyDeviceUserAgent() {
+		t.Fatalf("User-Agent = %s, want %s", got, codexProxyDeviceUserAgent())
+	}
+	if got := req.Header.Get("Session_id"); got != codexProxyDeviceID() {
+		t.Fatalf("Session_id = %s, want proxy device ID", got)
+	}
+	for _, name := range []string{"X-Forwarded-For", "X-Real-IP", "X-Client-IP"} {
+		if got := req.Header.Get(name); got != "198.51.100.42" {
+			t.Fatalf("%s = %q, want proxy IP", name, got)
+		}
+	}
+	if got := req.Header.Get("Forwarded"); got != "for=198.51.100.42" {
+		t.Fatalf("Forwarded = %q, want proxy identity", got)
 	}
 }
 

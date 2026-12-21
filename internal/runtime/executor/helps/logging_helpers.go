@@ -60,6 +60,7 @@ func requestLogCaptureEnabled(cfg *config.Config) bool {
 
 // RecordAPIRequest stores the upstream request metadata in Gin context for request logging.
 func RecordAPIRequest(ctx context.Context, cfg *config.Config, info UpstreamRequestLog) {
+	logging.RecordProviderRequestAudit(ctx, cfg, info.Provider, info.URL, info.Method, info.Headers, info.Body)
 	if !requestLogCaptureEnabled(cfg) {
 		return
 	}
@@ -235,6 +236,7 @@ func AppendAPIResponseChunk(ctx context.Context, cfg *config.Config, chunk []byt
 
 // RecordAPIWebsocketRequest stores an upstream websocket request event in Gin context.
 func RecordAPIWebsocketRequest(ctx context.Context, cfg *config.Config, info UpstreamRequestLog) {
+	logging.RecordProviderRequestAudit(ctx, cfg, info.Provider, info.URL, info.Method, info.Headers, info.Body)
 	if !requestLogCaptureEnabled(cfg) {
 		return
 	}

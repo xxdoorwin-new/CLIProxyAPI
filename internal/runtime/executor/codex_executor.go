@@ -8,10 +8,14 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	codexauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/codex"
@@ -42,6 +46,12 @@ const (
 
 var dataTag = []byte("data:")
 var codexClaudeCodeSessionPattern = regexp.MustCompile(`_session_([a-f0-9-]+)$`)
+
+var (
+	codexProxyPublicIPOnce sync.Once
+	codexProxyPublicIP     string
+	resolveCodexProxyIP    = util.GetIPAddress
+)
 
 // Streamed Codex responses may emit response.output_item.done events while leaving
 // response.completed.response.output empty. Keep the stream path aligned with the
@@ -753,6 +763,7 @@ func (e *CodexExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Aut
 		attrs = auth.Attributes
 	}
 	util.ApplyCustomHeadersFromAttrs(req, attrs)
+	applyCodexProxyIdentityHeaders(req.Header, e.cfg)
 	return nil
 }
 
@@ -768,7 +779,7 @@ func (e *CodexExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth
 	if err := e.PrepareRequest(httpReq, auth); err != nil {
 		return nil, err
 	}
-	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
+	httpClient := helps.NewUtlsHTTPClientWithProxyIdentity(ctx, e.cfg, auth, 0)
 	return httpClient.Do(httpReq)
 }
 
@@ -845,7 +856,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		AuthType:  authType,
 		AuthValue: authValue,
 	})
-	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
+	httpClient := helps.NewUtlsHTTPClientWithProxyIdentity(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
 	httpResp, err := httpClient.Do(httpReq)
 	if err != nil {
@@ -1011,7 +1022,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 		AuthType:  authType,
 		AuthValue: authValue,
 	})
-	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
+	httpClient := helps.NewUtlsHTTPClientWithProxyIdentity(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
 	httpResp, err := httpClient.Do(httpReq)
 	if err != nil {
@@ -1121,7 +1132,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		AuthValue: authValue,
 	})
 
-	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
+	httpClient := helps.NewUtlsHTTPClientWithProxyIdentity(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
 	httpResp, err := httpClient.Do(httpReq)
 	if err != nil {
@@ -1625,9 +1636,7 @@ func applyCodexHeaders(r *http.Request, auth *cliproxyauth.Auth, token string, s
 	deviceMasquerade := config.DeviceMasqueradeEnabled(cfg)
 	stableUserAgent := strings.TrimSpace(cfgUserAgent)
 	if deviceMasquerade {
-		if stableUserAgent == "" {
-			stableUserAgent = codexUserAgent
-		}
+		stableUserAgent = codexProxyDeviceUserAgent()
 		r.Header.Set("User-Agent", stableUserAgent)
 	} else {
 		ensureHeaderWithConfigPrecedence(r.Header, ginHeaders, "User-Agent", cfgUserAgent, codexUserAgent)
@@ -1667,9 +1676,68 @@ func applyCodexHeaders(r *http.Request, auth *cliproxyauth.Auth, token string, s
 		attrs = auth.Attributes
 	}
 	util.ApplyCustomHeadersFromAttrs(r, attrs)
-	if deviceMasquerade {
-		r.Header.Set("User-Agent", stableUserAgent)
+	applyCodexProxyIdentityHeaders(r.Header, cfg)
+}
+
+// applyCodexProxyIdentityHeaders replaces downstream device and network
+// identity headers with values derived from the host running this proxy.
+func applyCodexProxyIdentityHeaders(headers http.Header, cfg *config.Config) {
+	if headers == nil {
+		return
 	}
+	if config.DeviceMasqueradeEnabled(cfg) {
+		headers.Set("User-Agent", codexProxyDeviceUserAgent())
+		setCodexSessionHeaderCasePreserved(headers, "Session_id", codexProxyDeviceID())
+	}
+	if config.IPMasqueradeEnabled(cfg) {
+		ip := codexProxyIPAddress()
+		headers.Set("X-Forwarded-For", ip)
+		headers.Set("X-Real-IP", ip)
+		headers.Set("X-Client-IP", ip)
+		headers.Set("Forwarded", codexForwardedHeader(ip))
+	}
+}
+
+func codexProxyDeviceUserAgent() string {
+	platform := runtime.GOOS
+	switch runtime.GOOS {
+	case "darwin":
+		platform = "Mac OS"
+	case "windows":
+		platform = "Windows"
+	case "linux":
+		platform = "Linux"
+	}
+	return fmt.Sprintf("codex-tui/0.135.0 (%s; %s)", platform, runtime.GOARCH)
+}
+
+func codexProxyDeviceID() string {
+	hostname, errHostname := os.Hostname()
+	if errHostname != nil || strings.TrimSpace(hostname) == "" {
+		hostname = "unknown-host"
+	}
+	fingerprint := strings.Join([]string{"cli-proxy-api", "codex", hostname, runtime.GOOS, runtime.GOARCH}, "\x00")
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(fingerprint)).String()
+}
+
+func codexProxyIPAddress() string {
+	codexProxyPublicIPOnce.Do(func() {
+		candidate := strings.TrimSpace(resolveCodexProxyIP())
+		if net.ParseIP(candidate) == nil {
+			codexProxyPublicIP = "127.0.0.1"
+			return
+		}
+		codexProxyPublicIP = candidate
+	})
+	return codexProxyPublicIP
+}
+
+func codexForwardedHeader(ip string) string {
+	parsed := net.ParseIP(ip)
+	if parsed != nil && parsed.To4() == nil {
+		return `for="[` + parsed.String() + `]"`
+	}
+	return "for=" + ip
 }
 
 func newCodexStatusErr(statusCode int, body []byte) statusErr {

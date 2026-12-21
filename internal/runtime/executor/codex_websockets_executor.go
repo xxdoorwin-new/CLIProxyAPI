@@ -910,10 +910,7 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 		ensureHeaderWithPriority(headers, ginHeaders, "User-Agent", "", "")
 	} else {
 		if config.DeviceMasqueradeEnabled(cfg) {
-			stableUserAgent := strings.TrimSpace(cfgUserAgent)
-			if stableUserAgent == "" {
-				stableUserAgent = codexUserAgent
-			}
+			stableUserAgent := codexProxyDeviceUserAgent()
 			headers.Set("User-Agent", stableUserAgent)
 			defer headers.Set("User-Agent", stableUserAgent)
 		} else {
@@ -957,6 +954,7 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 	if config.IPMasqueradeEnabled(cfg) {
 		misc.ScrubProxyTracingHeaders(headers)
 	}
+	applyCodexProxyIdentityHeaders(headers, cfg)
 
 	return headers
 }

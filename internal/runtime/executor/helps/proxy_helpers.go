@@ -78,11 +78,27 @@ func preserveProxyIdentityTransport(base http.RoundTripper, enabled bool) http.R
 // Returns:
 //   - *http.Client: An HTTP client with configured proxy or transport
 func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration) *http.Client {
+	return newProxyAwareHTTPClient(ctx, cfg, auth, timeout, false)
+}
+
+// NewProxyAwareHTTPClientWithProxyIdentity creates a proxy-aware client that
+// retains proxy-owned replacement IP headers when IP masquerading is enabled.
+func NewProxyAwareHTTPClientWithProxyIdentity(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration) *http.Client {
+	return newProxyAwareHTTPClient(ctx, cfg, auth, timeout, true)
+}
+
+func newProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration, preserveProxyIdentity bool) *http.Client {
 	httpClient := &http.Client{}
 	if timeout > 0 {
 		httpClient.Timeout = timeout
 	}
 	ipMasquerade := config.IPMasqueradeEnabled(cfg)
+	wrapTransport := func(base http.RoundTripper) http.RoundTripper {
+		if preserveProxyIdentity {
+			return preserveProxyIdentityTransport(base, ipMasquerade)
+		}
+		return scrubProxyTracingTransport(base, ipMasquerade)
+	}
 
 	// Priority 1: Use auth.ProxyURL if configured
 	var proxyURL string
@@ -99,7 +115,7 @@ func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 	if proxyURL != "" {
 		transport := buildProxyTransport(proxyURL)
 		if transport != nil {
-			httpClient.Transport = scrubProxyTracingTransport(transport, ipMasquerade)
+			httpClient.Transport = wrapTransport(transport)
 			return httpClient
 		}
 		// If proxy setup failed, log and fall through to context RoundTripper
@@ -109,11 +125,11 @@ func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 	// Priority 3: Use RoundTripper from context (typically from RoundTripperFor)
 	if ctx != nil {
 		if rt, ok := ctx.Value("cliproxy.roundtripper").(http.RoundTripper); ok && rt != nil {
-			httpClient.Transport = scrubProxyTracingTransport(rt, ipMasquerade)
+			httpClient.Transport = wrapTransport(rt)
 		}
 	}
 	if httpClient.Transport == nil {
-		httpClient.Transport = scrubProxyTracingTransport(http.DefaultTransport, ipMasquerade)
+		httpClient.Transport = wrapTransport(http.DefaultTransport)
 	}
 
 	return httpClient

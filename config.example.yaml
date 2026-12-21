@@ -103,7 +103,9 @@ plugins:
 # When true, disable high-overhead request logging and HTTP middleware features to reduce per-request memory usage under high concurrency.
 commercial-mode: false
 
-# When true, write application logs to rotating files instead of stdout
+# When true, write application logs to rotating files instead of stdout. Claude and Codex
+# upstream-request audit records, including complete request headers and bodies, are additionally
+# written to logs/claude-codex-requests.log. This file contains credentials and prompts; protect it accordingly.
 logging-to-file: false
 
 # Maximum total size (MB) of log files under the logs directory. When exceeded, the oldest log
