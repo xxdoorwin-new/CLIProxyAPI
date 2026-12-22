@@ -45,6 +45,7 @@ type startupConfig struct {
 
 func standbyConfig() *Config {
 	cfg := &Config{CredentialInFlight: DefaultCredentialInFlightConfig()}
+	cfg.NormalizeUserManagementConfig()
 	cfg.NormalizePluginsConfig()
 	cfg.NormalizeClaudeConfig()
 	return cfg
@@ -161,6 +162,7 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 		cfg.MaxRetryCredentials = 0
 	}
 
+	cfg.NormalizeUserManagementConfig()
 	cfg.NormalizePluginsConfig()
 	cfg.NormalizeClaudeConfig()
 	if errResolvePluginsDir := cfg.ResolvePluginsDir(); errResolvePluginsDir != nil && cfg.Plugins.Enabled {

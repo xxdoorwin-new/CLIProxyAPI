@@ -201,6 +201,48 @@ func SaveConfigPreserveCommentsUpdateNestedScalar(configFile string, path []stri
 	})
 }
 
+// SaveConfigPreserveCommentsUpdateNestedBool updates a nested YAML boolean while
+// preserving comments and positions.
+func SaveConfigPreserveCommentsUpdateNestedBool(configFile string, path []string, value bool) error {
+	if len(path) == 0 {
+		return fmt.Errorf("config boolean path must not be empty")
+	}
+	return withConfigFile(configFile, configWrite, func(file *lockedConfigFile) error {
+		data := file.snapshot.data
+		docs, errDecode := decodeConfigStream(data)
+		if errDecode != nil {
+			return errDecode
+		}
+		if len(docs) == 0 || docs[0].Content[0].Kind != yaml.MappingNode {
+			return fmt.Errorf("expected root mapping node")
+		}
+		setConfigScalar(docs[0].Content[0], path, strconv.FormatBool(value))
+		node := docs[0].Content[0]
+		for _, key := range path {
+			idx := directConfigKey(node, key)
+			if idx < 0 {
+				return fmt.Errorf("config boolean path not found")
+			}
+			node = node.Content[idx+1]
+		}
+		node.Tag = "!!bool"
+		node.Style &^= yaml.SingleQuotedStyle | yaml.DoubleQuotedStyle
+		updated, errEncode := encodeConfigDocument(docs[0], data, docs)
+		if errEncode != nil {
+			return errEncode
+		}
+		closed, errParse := decodeConfigStream(updated)
+		if errParse != nil {
+			return errParse
+		}
+		if len(closed) != len(docs) {
+			return fmt.Errorf("save changed the number of config documents")
+		}
+		_, errWrite := file.replace(updated)
+		return errWrite
+	})
+}
+
 // NormalizeCommentIndentation removes indentation from standalone YAML comment lines to keep them left aligned.
 func NormalizeCommentIndentation(data []byte) []byte {
 	lines := bytes.Split(data, []byte("\n"))

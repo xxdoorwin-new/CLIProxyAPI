@@ -412,7 +412,7 @@ func metaProxyURL(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Au
 // and honors only the provider-wide meta.connection-pool YAML switch across both
 // Meta OAuth and meta-api-key credentials.
 func NewMetaHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, secret string, lane MetaTransportLane, timeout time.Duration) (clientOut *http.Client) {
-	defer func() { clientOut = httptransport.Decorate(ctx, clientOut) }()
+	defer func() { clientOut = decoratePrivacyTransport(httptransport.Decorate(ctx, clientOut), cfg) }()
 
 	client := &http.Client{}
 	if timeout > 0 {

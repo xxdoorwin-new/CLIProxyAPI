@@ -475,6 +475,15 @@ client:
     # Default false preserves existing behavior for clients such as TTS consumers.
     show-codex-commentary: false
 
+# Optional privacy masquerading. Both settings are disabled by default.
+# ip-masquerade removes proxy/client IP tracing headers before upstream calls.
+# device-masquerade removes downstream SDK, browser, runtime, and encoding
+# fingerprint headers. Provider-specific cloaking and official User-Agent
+# handling remain controlled by the provider settings below.
+privacy:
+  ip-masquerade: false
+  device-masquerade: false
+
 # Shared upstream behavior applies to OAuth and API-key credentials.
 upstream:
   codex:

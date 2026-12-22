@@ -737,6 +737,35 @@ func (m *Manager) RegisterNamed(name string, plugin Plugin) {
 	m.pluginsMu.Unlock()
 }
 
+// UnregisterNamed removes a named plugin from the manager.
+func (m *Manager) UnregisterNamed(name string) {
+	if m == nil {
+		return
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	m.pluginsMu.Lock()
+	defer m.pluginsMu.Unlock()
+	index, exists := m.named[name]
+	if !exists || index < 0 || index >= len(m.plugins) {
+		return
+	}
+	last := len(m.plugins) - 1
+	if index != last {
+		m.plugins[index] = m.plugins[last]
+		for key, value := range m.named {
+			if value == last {
+				m.named[key] = index
+				break
+			}
+		}
+	}
+	m.plugins = m.plugins[:last]
+	delete(m.named, name)
+}
+
 // Publish enqueues a usage record for processing. If no plugin is registered
 // the record will be discarded downstream.
 func (m *Manager) Publish(ctx context.Context, record Record) {
@@ -857,6 +886,9 @@ func RegisterPlugin(plugin Plugin) { DefaultManager().Register(plugin) }
 
 // RegisterNamedPlugin registers or replaces a named plugin on the default manager.
 func RegisterNamedPlugin(name string, plugin Plugin) { DefaultManager().RegisterNamed(name, plugin) }
+
+// UnregisterNamedPlugin removes a named plugin from the default manager.
+func UnregisterNamedPlugin(name string) { DefaultManager().UnregisterNamed(name) }
 
 // PublishRecord publishes a record using the default manager.
 func PublishRecord(ctx context.Context, record Record) { DefaultManager().Publish(ctx, record) }

@@ -416,8 +416,12 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 }
 
 func (h *Handler) authenticateManagementKey(cfg managementAuthConfig, clientIP string, localClient bool, provided string) (bool, int, string) {
-	const maxFailures = 5
-	const banDuration = 30 * time.Minute
+	// Allow a reasonable number of mistyped credentials before temporarily
+	// blocking an IP. This is intentionally high enough for normal retries
+	// across administrator and user login flows while retaining brute-force
+	// protection.
+	const maxFailures = 20
+	const banDuration = time.Minute
 
 	if h == nil {
 		return false, http.StatusForbidden, "remote management disabled"

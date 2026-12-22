@@ -55,6 +55,39 @@ func ScrubProxyAndFingerprintHeaders(req *http.Request) {
 	req.Header.Del("Accept-Encoding")
 }
 
+// ScrubDeviceFingerprintHeaders removes headers that can reveal the downstream
+// client application, runtime, OS/arch, browser, or encoding fingerprint.
+func ScrubDeviceFingerprintHeaders(headers http.Header) {
+	if headers == nil {
+		return
+	}
+	for _, key := range []string{
+		"X-Title", "X-Stainless-Lang", "X-Stainless-Package-Version",
+		"X-Stainless-Os", "X-Stainless-Arch", "X-Stainless-Runtime",
+		"X-Stainless-Runtime-Version", "Http-Referer", "Referer",
+		"Sec-Ch-Ua", "Sec-Ch-Ua-Mobile", "Sec-Ch-Ua-Platform",
+		"Sec-Fetch-Mode", "Sec-Fetch-Site", "Sec-Fetch-Dest", "Priority",
+		"Accept-Encoding",
+	} {
+		headers.Del(key)
+	}
+}
+
+// ScrubProxyTracingHeaders removes headers that expose the downstream network
+// path or client IP to an upstream service.
+func ScrubProxyTracingHeaders(headers http.Header) {
+	if headers == nil {
+		return
+	}
+	for _, key := range []string{
+		"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto",
+		"X-Forwarded-Port", "X-Real-IP", "Forwarded", "Via",
+		"CF-Connecting-IP", "True-Client-IP", "X-Client-IP", "Fastly-Client-IP",
+	} {
+		headers.Del(key)
+	}
+}
+
 // EnsureHeader ensures that a header exists in the target header map by checking
 // multiple sources in order of priority: source headers, existing target headers,
 // and finally the default value. It only sets the header if it's not already present

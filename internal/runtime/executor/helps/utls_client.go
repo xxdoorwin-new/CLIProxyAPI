@@ -515,7 +515,7 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 		handshakeTimeout = cfg.TLSHandshakeTimeout()
 	}
 	defer func() {
-		clientOut = httptransport.Decorate(ctx, clientOut)
+		clientOut = decoratePrivacyTransport(httptransport.Decorate(ctx, clientOut), cfg)
 		if clientOut != nil && handshakeTimeout > 0 {
 			clientOut.Transport = &tlsHandshakeTimeoutRoundTripper{base: clientOut.Transport, timeout: handshakeTimeout}
 		}

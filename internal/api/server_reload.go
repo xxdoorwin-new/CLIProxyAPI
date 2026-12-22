@@ -28,6 +28,7 @@ func (s *Server) applyAccessConfig(oldCfg, newCfg *config.Config) bool {
 	if s == nil || newCfg == nil {
 		return false
 	}
+	s.applyUserManagementConfig(newCfg)
 	if s.tunnelHub != nil {
 		s.tunnelHub.UpdateAllowedAPIKeys(newCfg.APIKeys)
 	}

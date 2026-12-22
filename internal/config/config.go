@@ -61,6 +61,9 @@ type Config struct {
 	// RemoteManagement nests management-related options under 'remote-management'.
 	RemoteManagement RemoteManagement `yaml:"remote-management" json:"-"`
 
+	// UserManagement configures tenant-facing registration, API keys, model policies, and quotas.
+	UserManagement UserManagementConfig `yaml:"user-management" json:"user-management"`
+
 	// Plugins configures dynamic plugin discovery and per-plugin settings.
 	Plugins PluginsConfig `yaml:"plugins" json:"plugins"`
 
@@ -133,6 +136,11 @@ type Config struct {
 
 	// Routing controls credential selection behavior.
 	Routing RoutingConfig `yaml:"routing" json:"routing"`
+
+	// Privacy controls optional upstream identity masquerading behavior.
+	// Both options are disabled by default to preserve the caller's existing
+	// request headers unless an operator explicitly opts in.
+	Privacy PrivacyConfig `yaml:"privacy" json:"privacy"`
 
 	// WebsocketAuth enables or disables authentication for the WebSocket API.
 	WebsocketAuth bool `yaml:"ws-auth" json:"ws-auth"`
@@ -236,4 +244,24 @@ type Config struct {
 
 	// Payload defines default and override rules for provider payload parameters.
 	Payload PayloadConfig `yaml:"payload" json:"payload"`
+}
+
+// PrivacyConfig controls optional upstream identity masquerading behavior.
+type PrivacyConfig struct {
+	// IPMasquerade removes proxy and client-IP tracing headers before an upstream
+	// request is sent.
+	IPMasquerade bool `yaml:"ip-masquerade" json:"ip-masquerade"`
+	// DeviceMasquerade removes downstream client and browser fingerprint headers.
+	DeviceMasquerade bool `yaml:"device-masquerade" json:"device-masquerade"`
+}
+
+// IPMasqueradeEnabled reports whether proxy/client IP headers should be scrubbed.
+func IPMasqueradeEnabled(cfg *Config) bool {
+	return cfg != nil && cfg.Privacy.IPMasquerade
+}
+
+// DeviceMasqueradeEnabled reports whether downstream device fingerprint headers
+// should be scrubbed before sending an upstream request.
+func DeviceMasqueradeEnabled(cfg *Config) bool {
+	return cfg != nil && cfg.Privacy.DeviceMasquerade
 }
