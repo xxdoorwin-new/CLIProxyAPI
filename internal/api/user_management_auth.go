@@ -42,9 +42,19 @@ func (s *Server) managementAccessMiddleware() gin.HandlerFunc {
 func (s *Server) managementV8AccessMiddleware() gin.HandlerFunc {
 	managementMiddleware := s.mgmt.Middleware()
 	return func(c *gin.Context) {
-		if s.tryManagementUserSession(c) && c.GetString("managementAuth") == "ordinary_user_session" {
-			c.Next()
-			return
+		if s.tryManagementUserSession(c) {
+			switch c.GetString("managementAuth") {
+			case "ordinary_user_session":
+				c.Next()
+				return
+			case "user_session":
+				// The session was already authenticated against the user store.
+				// Install the normal v8 management context without treating its
+				// token as a management key.
+				s.mgmt.SetAuthenticatedSessionContext(c)
+				c.Next()
+				return
+			}
 		}
 		if c.IsAborted() {
 			return

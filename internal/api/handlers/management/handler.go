@@ -350,10 +350,7 @@ func (h *Handler) SetPostAuthPersistHook(hook coreauth.PostAuthHook) {
 // Additionally, remote access requires allow-remote-management=true.
 func (h *Handler) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("X-CPA-VERSION", buildinfo.Version)
-		c.Header("X-CPA-COMMIT", buildinfo.Commit)
-		c.Header("X-CPA-BUILD-DATE", buildinfo.BuildDate)
-		c.Header("X-CPA-SUPPORT-PLUGIN", pluginhost.SupportPluginHeaderValue())
+		snapshot := h.setManagementResponseContext(c)
 
 		clientIP := c.ClientIP()
 		localClient := clientIP == "127.0.0.1" || clientIP == "::1"
@@ -372,7 +369,6 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 			provided = c.GetHeader("X-Management-Key")
 		}
 
-		snapshot := h.managementAuthSnapshot()
 		allowed, statusCode, errMsg := h.authenticateManagementKey(snapshot, clientIP, localClient, provided)
 		if !allowed {
 			c.AbortWithStatusJSON(statusCode, gin.H{"error": errMsg})
@@ -385,6 +381,27 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// SetAuthenticatedSessionContext installs the same response headers and server
+// identity used by the management-key middleware after a user session has
+// already been authenticated by the user-management store.
+func (h *Handler) SetAuthenticatedSessionContext(c *gin.Context) {
+	h.setManagementResponseContext(c)
+}
+
+func (h *Handler) setManagementResponseContext(c *gin.Context) managementAuthConfig {
+	c.Header("X-CPA-VERSION", buildinfo.Version)
+	c.Header("X-CPA-COMMIT", buildinfo.Commit)
+	c.Header("X-CPA-BUILD-DATE", buildinfo.BuildDate)
+	c.Header("X-CPA-SUPPORT-PLUGIN", pluginhost.SupportPluginHeaderValue())
+	snapshot := h.managementAuthSnapshot()
+	if c.Request.Method != http.MethodOptions {
+		setHeader := func(id string) { c.Header(ServerIDHeader, id) }
+		setHeader(snapshot.serverID)
+		c.Set(managementIdentityKey, managementIdentity{id: snapshot.serverID, setHeader: setHeader})
+	}
+	return snapshot
 }
 
 type managementAuthConfig struct {
