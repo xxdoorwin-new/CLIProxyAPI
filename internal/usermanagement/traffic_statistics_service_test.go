@@ -107,6 +107,9 @@ func TestTrafficStatisticsRankingCapsPerUserSeriesWithOtherBucket(t *testing.T) 
 	if len(report.Ranking) != 1 {
 		t.Fatalf("ranking = %#v, want single user", report.Ranking)
 	}
+	if len(report.ModelTokens) != 6 || report.ModelTokens["model-f"] != 5 {
+		t.Fatalf("incomplete model totals: %v", report.ModelTokens)
+	}
 	series := report.Ranking[0].Series
 	if len(series) != 6 {
 		t.Fatalf("series = %#v, want 5 named entries plus one other bucket", series)
@@ -192,7 +195,7 @@ func TestTrafficStatisticsRejectsInvalidTimeZoneAndLongRange(t *testing.T) {
 		t.Fatal("Statistics() invalid time zone error = nil")
 	}
 	if _, err := service.Statistics(ctx, TrafficStatisticsQuery{
-		TimeZone: "UTC", From: "2026-01-01", To: "2026-02-01",
+		TimeZone: "UTC", From: "2026-01-01", To: "2027-01-02",
 	}); err == nil {
 		t.Fatal("Statistics() long range error = nil")
 	}

@@ -349,8 +349,21 @@ func (h *Handler) SetPostAuthPersistHook(hook coreauth.PostAuthHook) {
 // All requests (local and remote) require a valid management key.
 // Additionally, remote access requires allow-remote-management=true.
 func (h *Handler) Middleware() gin.HandlerFunc {
+	return h.managementMiddleware(false)
+}
+
+// AdminSessionMiddleware requires a principal already verified as an administrator.
+func (h *Handler) AdminSessionMiddleware() gin.HandlerFunc {
+	return h.managementMiddleware(true)
+}
+
+func (h *Handler) managementMiddleware(adminSession bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		snapshot := h.setManagementResponseContext(c)
+		snapshot := h.managementAuthSnapshot()
+		c.Header("X-CPA-VERSION", buildinfo.Version)
+		c.Header("X-CPA-COMMIT", buildinfo.Commit)
+		c.Header("X-CPA-BUILD-DATE", buildinfo.BuildDate)
+		c.Header("X-CPA-SUPPORT-PLUGIN", pluginhost.SupportPluginHeaderValue())
 
 		clientIP := c.ClientIP()
 		localClient := clientIP == "127.0.0.1" || clientIP == "::1"
@@ -369,7 +382,7 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 			provided = c.GetHeader("X-Management-Key")
 		}
 
-		allowed, statusCode, errMsg := h.authenticateManagementKey(snapshot, clientIP, localClient, provided)
+		allowed, statusCode, errMsg := h.authenticateManagement(snapshot, clientIP, localClient, provided, adminSession)
 		if !allowed {
 			c.AbortWithStatusJSON(statusCode, gin.H{"error": errMsg})
 			return
@@ -381,27 +394,6 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 		}
 		c.Next()
 	}
-}
-
-// SetAuthenticatedSessionContext installs the same response headers and server
-// identity used by the management-key middleware after a user session has
-// already been authenticated by the user-management store.
-func (h *Handler) SetAuthenticatedSessionContext(c *gin.Context) {
-	h.setManagementResponseContext(c)
-}
-
-func (h *Handler) setManagementResponseContext(c *gin.Context) managementAuthConfig {
-	c.Header("X-CPA-VERSION", buildinfo.Version)
-	c.Header("X-CPA-COMMIT", buildinfo.Commit)
-	c.Header("X-CPA-BUILD-DATE", buildinfo.BuildDate)
-	c.Header("X-CPA-SUPPORT-PLUGIN", pluginhost.SupportPluginHeaderValue())
-	snapshot := h.managementAuthSnapshot()
-	if c.Request.Method != http.MethodOptions {
-		setHeader := func(id string) { c.Header(ServerIDHeader, id) }
-		setHeader(snapshot.serverID)
-		c.Set(managementIdentityKey, managementIdentity{id: snapshot.serverID, setHeader: setHeader})
-	}
-	return snapshot
 }
 
 type managementAuthConfig struct {
@@ -429,10 +421,10 @@ func (h *Handler) managementAuthSnapshot() managementAuthConfig {
 // AuthenticateManagementKey verifies the provided management key for the given client.
 // It mirrors the behaviour of Middleware() so non-HTTP callers can reuse the same logic.
 func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, provided string) (bool, int, string) {
-	return h.authenticateManagementKey(h.managementAuthSnapshot(), clientIP, localClient, provided)
+	return h.authenticateManagement(h.managementAuthSnapshot(), clientIP, localClient, provided, false)
 }
 
-func (h *Handler) authenticateManagementKey(cfg managementAuthConfig, clientIP string, localClient bool, provided string) (bool, int, string) {
+func (h *Handler) authenticateManagement(cfg managementAuthConfig, clientIP string, localClient bool, provided string, adminSession bool) (bool, int, string) {
 	// Allow a reasonable number of mistyped credentials before temporarily
 	// blocking an IP. This is intentionally high enough for normal retries
 	// across administrator and user login flows while retaining brute-force
@@ -464,6 +456,10 @@ func (h *Handler) authenticateManagementKey(cfg managementAuthConfig, clientIP s
 
 	if !localClient && !allowRemote {
 		return false, http.StatusForbidden, "remote management disabled"
+	}
+
+	if adminSession {
+		return true, 0, ""
 	}
 
 	fail := func() {

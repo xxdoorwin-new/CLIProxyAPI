@@ -318,9 +318,25 @@ type TrafficStatistics struct {
 	Ranking           []TrafficUserRanking `json:"ranking,omitempty"`
 	Daily             []TrafficDailyPoint  `json:"daily"`
 	Series            []TrafficModelSeries `json:"series"`
+	ModelTokens       map[string]int64     `json:"model_tokens,omitempty"`
 	Providers         []string             `json:"providers"`
 	Models            []string             `json:"models"`
 	HasEstimatedTotal bool                 `json:"has_estimated_total"`
+	RecentRequests    []TrafficRequest     `json:"recent_requests"`
+}
+
+type TrafficRequest struct {
+	ID            UsageLedgerID `json:"id"`
+	Username      string        `json:"username"`
+	DisplayName   string        `json:"display_name,omitempty"`
+	Provider      string        `json:"provider"`
+	Model         string        `json:"model"`
+	ModelAlias    string        `json:"model_alias,omitempty"`
+	TotalTokens   int64         `json:"total_tokens"`
+	CreditCost    int64         `json:"credit_cost"`
+	Status        UsageStatus   `json:"status"`
+	LatencyMillis int64         `json:"latency_millis"`
+	CreatedAt     time.Time     `json:"created_at"`
 }
 
 type TrafficSummary struct {

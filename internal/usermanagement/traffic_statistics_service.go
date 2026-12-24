@@ -78,18 +78,29 @@ func (s *TrafficStatisticsService) Statistics(ctx context.Context, query Traffic
 	userSeries := make(map[UserID]map[string]*trafficSeriesAggregate)
 	providers := make(map[string]struct{})
 	models := make(map[string]struct{})
+	modelTokens := make(map[string]int64)
 	activeUsers := make(map[UserID]struct{})
+	recentLimit := len(rows)
+	if recentLimit > 100 {
+		recentLimit = 100
+	}
 	result := &TrafficStatistics{
-		PeriodStart: startDate.Format(trafficDateLayout),
-		PeriodEnd:   endDate.Format(trafficDateLayout),
-		TimeZone:    loc.String(),
-		Granularity: string(granularity),
+		PeriodStart:    startDate.Format(trafficDateLayout),
+		PeriodEnd:      endDate.Format(trafficDateLayout),
+		TimeZone:       loc.String(),
+		Granularity:    string(granularity),
+		RecentRequests: make([]TrafficRequest, 0, recentLimit),
 	}
 
 	for date := startDate; date.Before(end); date = trafficNextBucket(date, granularity) {
 		daily[trafficBucketKey(date, granularity)] = &trafficAggregate{}
 	}
 	for _, row := range rows {
+		if len(result.RecentRequests) < 100 {
+			user := userByID[row.UserID]
+			tokens, _ := usageTotalTokens(row)
+			result.RecentRequests = append(result.RecentRequests, TrafficRequest{ID: row.ID, Username: user.Username, DisplayName: user.DisplayName, Provider: row.Provider, Model: row.Model, ModelAlias: row.ModelAlias, TotalTokens: tokens, CreditCost: row.CreditCost, Status: row.Status, LatencyMillis: row.LatencyMillis, CreatedAt: row.CreatedAt})
+		}
 		day := trafficBucketKey(row.CreatedAt.In(loc), granularity)
 		dailyTotal, ok := daily[day]
 		if !ok {
@@ -108,6 +119,7 @@ func (s *TrafficStatisticsService) Statistics(ctx context.Context, query Traffic
 		activeUsers[row.UserID] = struct{}{}
 		providers[row.Provider] = struct{}{}
 		models[row.Model] = struct{}{}
+		modelTokens[row.Model] += tokens
 
 		userTotal := ranking[row.UserID]
 		if userTotal == nil {
@@ -142,6 +154,7 @@ func (s *TrafficStatisticsService) Statistics(ctx context.Context, query Traffic
 	result.Providers = sortedStrings(providers)
 	result.Models = sortedStrings(models)
 	result.Series = trafficSeries(series, startDate, localEndExclusive, 5, granularity)
+	result.ModelTokens = modelTokens
 
 	if query.UserID == "" {
 		result.Ranking = make([]TrafficUserRanking, 0, len(ranking))
@@ -279,8 +292,8 @@ func trafficPeriod(query TrafficStatisticsQuery, granularity TrafficGranularity,
 	for date := startDate; date.Before(endExclusive); date = date.AddDate(0, 0, 1) {
 		days++
 	}
-	if days > 31 {
-		return time.Time{}, time.Time{}, time.Time{}, time.Time{}, invalid("traffic date range cannot exceed 31 days")
+	if days > 366 {
+		return time.Time{}, time.Time{}, time.Time{}, time.Time{}, invalid("traffic date range cannot exceed 366 days")
 	}
 	return startDate.UTC(), endExclusive.UTC(), startDate, endDate, nil
 }

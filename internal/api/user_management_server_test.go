@@ -1176,3 +1176,61 @@ func createServerPolicyUser(t *testing.T, store *usermanagement.SQLiteStore) *us
 	}
 	return user
 }
+
+func TestAccountAdminV8(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("request-retry: 3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{ServerID: testServerID, AuthDir: t.TempDir()}
+	cfg.RemoteManagement.SecretKey = "configured-secret"
+	cfg.UserManagement.Enabled = true
+	cfg.UserManagement.Quota.AllowUserViewTotalRemaining = true
+	cfg.UserManagement.Storage.Driver = config.DefaultUserManagementStorage
+	cfg.UserManagement.Storage.Path = filepath.Join(t.TempDir(), "users.db")
+	s := NewServer(cfg, coreauth.NewManager(nil, nil, nil), sdkaccess.NewManager(), path, WithLocalManagementPassword("local-test"))
+	t.Cleanup(func() { _ = s.Stop(context.Background()) })
+	u := createServerPolicyUser(t, s.userStore)
+	roles := usermanagement.NewUserLifecycleService(s.userStore, s.userStore)
+	if _, err := roles.AssignRole(t.Context(), u.ID, usermanagement.UserRoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	session, err := usermanagement.NewSessionService(s.userStore, s.userStore).CreateSession(t.Context(), u.ID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(ip, method, route, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, "/v8/management/"+route, strings.NewReader(body))
+		req.RemoteAddr = ip + ":9000"
+		req.Header.Set("Authorization", "Bearer "+session.Token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.engine.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: got %d want %d", method, route, rec.Code, want)
+		}
+		if id := rec.Header().Get(testServerIDHeader); (want >= 400 && id != "") || (want == 200 && route != "credentials" && id == "") {
+			t.Fatalf("%s: unexpected identity %q", route, id)
+		}
+		return strings.TrimSpace(rec.Body.String())
+	}
+	const local = "127.0.0.1"
+	const retry = "config/routing/retry/request-retry"
+	request("192.0.2.1", "GET", "config", "", 403)
+	for _, route := range []string{"config", "credentials", "server/server-id"} {
+		request(local, "GET", route, "", 200)
+	}
+	request(local, "PUT", retry, "5", 200)
+	if request(local, "GET", retry, "", 200) != "5" {
+		t.Fatal("configuration write not visible")
+	}
+	if _, err := roles.AssignRole(t.Context(), u.ID, usermanagement.UserRoleUser); err != nil {
+		t.Fatal(err)
+	}
+	request(local, "GET", "config", "", 403)
+	request(local, "PUT", retry, "6", 403)
+	request(local, "GET", "credentials/download", "", 403)
+	request(local, "GET", "credentials", "", 200)
+}

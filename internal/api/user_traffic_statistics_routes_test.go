@@ -79,7 +79,7 @@ func TestTrafficStatisticsRoutesRespectAdminAndSelfScopes(t *testing.T) {
 	if err = json.Unmarshal(selfResponse.Body.Bytes(), &selfPayload); err != nil {
 		t.Fatalf("decode self statistics: %v", err)
 	}
-	if selfPayload.Traffic.Summary.TotalTokens != 10 || len(selfPayload.Traffic.Ranking) != 0 {
+	if selfPayload.Traffic.ModelTokens["gpt-5"] != 10 || selfPayload.Traffic.Summary.TotalTokens != 10 || len(selfPayload.Traffic.Ranking) != 0 {
 		t.Fatalf("self statistics = %#v, want only Alice without ranking", selfPayload.Traffic)
 	}
 
@@ -93,7 +93,7 @@ func TestTrafficStatisticsRoutesRespectAdminAndSelfScopes(t *testing.T) {
 	if err = json.Unmarshal(adminResponse.Body.Bytes(), &adminPayload); err != nil {
 		t.Fatalf("decode admin statistics: %v", err)
 	}
-	if adminPayload.Traffic.Summary.TotalTokens != 30 || len(adminPayload.Traffic.Ranking) != 2 {
+	if adminPayload.Traffic.ModelTokens["gpt-5"] != 30 || adminPayload.Traffic.Summary.TotalTokens != 30 || len(adminPayload.Traffic.Ranking) != 2 {
 		t.Fatalf("admin statistics = %#v, want both users", adminPayload.Traffic)
 	}
 

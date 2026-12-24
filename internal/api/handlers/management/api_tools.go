@@ -124,6 +124,11 @@ func (h *Handler) APICall(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid url"})
 		return
 	}
+	ordinary := c.GetString("managementAuth") == "ordinary_user_session"
+	if ordinary && (body.ProxyURL != "" || parsedURL.User != nil || !isAllowedOrdinaryUserQuotaAPICall(method, parsedURL)) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "quota read-only request not allowed"})
+		return
+	}
 
 	requestProxyURL := strings.TrimSpace(body.ProxyURL)
 	if requestProxyURL != "" {
@@ -206,12 +211,19 @@ func (h *Handler) APICall(c *gin.Context) {
 		}
 		req.Header.Set(key, value)
 	}
+	if ordinary && hostOverride != "" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "host override not allowed"})
+		return
+	}
 	if hostOverride != "" {
 		req.Host = hostOverride
 	}
 
 	httpClient := &http.Client{
 		Timeout: defaultAPICallTimeout,
+	}
+	if ordinary {
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	httpClient.Transport = h.apiCallTransport(auth, requestProxyURL)
 
@@ -238,6 +250,30 @@ func (h *Handler) APICall(c *gin.Context) {
 		Header:     resp.Header,
 		Body:       string(respBody),
 	})
+}
+
+func isAllowedOrdinaryUserQuotaAPICall(method string, parsedURL *url.URL) bool {
+	if parsedURL == nil {
+		return false
+	}
+	normalized := strings.ToUpper(strings.TrimSpace(method)) + " " + strings.ToLower(parsedURL.Scheme) + "://" + strings.ToLower(parsedURL.Host) + parsedURL.EscapedPath()
+	if parsedURL.RawPath == "" && strings.Contains(parsedURL.Path, ":") {
+		normalized = strings.ToUpper(strings.TrimSpace(method)) + " " + strings.ToLower(parsedURL.Scheme) + "://" + strings.ToLower(parsedURL.Host) + parsedURL.Path
+	}
+	if parsedURL.RawQuery != "" {
+		normalized += "?" + parsedURL.RawQuery
+	}
+	_, ok := map[string]struct{}{
+		"GET https://api.anthropic.com/api/oauth/profile":                                            {},
+		"GET https://api.anthropic.com/api/oauth/usage":                                              {},
+		"GET https://api.kimi.com/coding/v1/usages":                                                  {},
+		"GET https://chatgpt.com/backend-api/wham/usage":                                             {},
+		"GET https://cli-chat-proxy.grok.com/v1/billing":                                             {},
+		"POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary":               {},
+		"POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary":         {},
+		"POST https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:retrieveUserQuotaSummary": {},
+	}[normalized]
+	return ok
 }
 
 func firstNonEmptyString(values ...*string) string {
